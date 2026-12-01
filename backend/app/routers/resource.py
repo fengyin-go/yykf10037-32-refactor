@@ -8,8 +8,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.schemas import ActionPayload, ActionResult, BasisPayload, EntryPayload, PageResult
 from app.services import service_for
+from app.store import store
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -96,3 +97,29 @@ def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResu
     service = require_service(module)
     entry, message = service.run_action(entry_id, payload.action.strip())
     return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+
+@router.post("/{module}/{entry_id}/actions-by-basis", response_model=ActionResult)
+def run_action_by_basis(module: str, entry_id: int, payload: BasisPayload) -> ActionResult:
+    """凭关联依据办理当前记录。
+
+    先核对依据里的引用仍指向本记录引用的同一对象（例如确认当前搜救对象
+    仍属于该灾害）；依据无效或指向别处时不办动作，只在 message 和
+    ``basis_check`` 里给出原因与原位置，供值班员回查。
+    """
+    service = require_service(module)
+    check = store.validate_basis(
+        payload.basis or {},
+        expected_module=module,
+        expected_source_id=entry_id,
+    )
+    if not check["有效"]:
+        return ActionResult(
+            ok=False,
+            message=f"关联依据无效：{check['原因']}",
+            entry=None,
+            basis_check=check,
+        )
+    entry, message = service.run_action(entry_id, payload.action.strip())
+    return ActionResult(ok=entry is not None, message=message, entry=entry,
+                        basis_check=check)

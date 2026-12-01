@@ -60,6 +60,12 @@ class BaseModuleService:
         return entry, []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+        """执行动作；状态流转和它触发的跨模块联动是同一个原子版本。"""
+        with store.transaction():
+            return self._run_action(entry_id, action)
+
+    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+        """动作本身的状态流转；子类在 ``run_action`` 里追加跨模块联动。"""
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

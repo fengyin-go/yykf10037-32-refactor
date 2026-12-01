@@ -19,6 +19,7 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    basis_check: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):
@@ -27,5 +28,13 @@ class EntryPayload(BaseModel):
 
 
 class ActionPayload(BaseModel):
+    action: str
+    remark: str | None = None
+
+
+class BasisPayload(BaseModel):
+    """关联依据：经办人从影响链/关联列表带回来的原记录位置。"""
+
+    basis: dict[str, Any] = Field(default_factory=dict)
     action: str
     remark: str | None = None

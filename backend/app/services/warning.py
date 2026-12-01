@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.base import BaseModuleService
 from app.services.orchestrator import on_warning_published
+from app.store import store
 
 
 class WarningService(BaseModuleService):
@@ -21,14 +22,15 @@ class WarningService(BaseModuleService):
     NEGATIVE_ACTIONS = []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        entry, message = super().run_action(entry_id, action)
-        if entry is None:
-            return entry, message
+        with store.transaction():
+            entry, message = super().run_action(entry_id, action)
+            if entry is None:
+                return entry, message
 
-        # 跨模块联动：预警发布后影响避难场所状态
-        if action == "确认接收" and entry.get("status") == "已发布":
-            result = on_warning_published(entry_id)
-            affected = result.get("affected_shelters", 0)
-            if affected > 0:
-                message += f"；该预警已影响{affected}个避难场所（推进为待准备状态）"
-        return entry
+            # 跨模块联动：预警发布后影响避难场所状态
+            if action == "确认接收" and entry.get("status") == "已发布":
+                result = on_warning_published(entry_id)
+                affected = result.get("affected_shelters", 0)
+                if affected > 0:
+                    message += f"；该预警已影响{affected}个避难场所（推进为待准备状态）"
+            return entry, message

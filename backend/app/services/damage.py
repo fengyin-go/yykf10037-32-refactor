@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.base import BaseModuleService
 from app.services.orchestrator import on_damage_summarized
+from app.store import store
 
 
 class DamageService(BaseModuleService):
@@ -21,16 +22,17 @@ class DamageService(BaseModuleService):
     NEGATIVE_ACTIONS = []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        entry, message = super().run_action(entry_id, action)
-        if entry is None:
-            return entry, message
+        with store.transaction():
+            entry, message = super().run_action(entry_id, action)
+            if entry is None:
+                return entry, message
 
-        # 跨模块联动：完成汇总时自动创建恢复重建方案
-        if action == "完成汇总":
-            result = on_damage_summarized(entry_id)
-            created = result.get("created_restore", 0)
-            if created:
-                message += f"；已自动创建恢复重建方案（编号{result.get('方案编号', '')}）"
-            else:
-                message += f"；{result.get('message', '已存在关联恢复方案')}"
-        return entry
+            # 跨模块联动：完成汇总时自动创建恢复重建方案
+            if action == "完成汇总":
+                result = on_damage_summarized(entry_id)
+                created = result.get("created_restore", 0)
+                if created:
+                    message += f"；已自动创建恢复重建方案（编号{result.get('方案编号', '')}）"
+                else:
+                    message += f"；{result.get('message', '已存在关联恢复方案')}"
+            return entry, message

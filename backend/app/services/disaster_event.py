@@ -5,6 +5,7 @@ from typing import Any
 
 from app.services.base import BaseModuleService
 from app.services.orchestrator import on_disaster_event_confirmed
+from app.store import store
 
 
 class DisasterEventService(BaseModuleService):
@@ -18,14 +19,17 @@ class DisasterEventService(BaseModuleService):
     NEGATIVE_ACTIONS = []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        entry, message = super().run_action(entry_id, action)
-        if entry is None:
-            return entry, message
+        # 整个动作（状态流转 + 跨模块联动）在一个版本里完成：
+        # 读取影响链的窗口要么看不到新的配对记录，要么两张都看到。
+        with store.transaction():
+            entry, message = super().run_action(entry_id, action)
+            if entry is None:
+                return entry, message
 
-        # 跨模块联动：确认响应时自动创建队伍调度和物资调配
-        if action == "确认响应":
-            result = on_disaster_event_confirmed(entry_id)
-            triggered = result.get("triggered_deploys", 0) + result.get("triggered_allocs", 0)
-            if triggered > 0:
-                message += f"；同时触发了{triggered}条跨模块联动记录"
-        return entry, message
+            # 跨模块联动：确认响应时自动创建队伍调度和物资调配
+            if action == "确认响应":
+                result = on_disaster_event_confirmed(entry_id)
+                triggered = result.get("triggered_deploys", 0) + result.get("triggered_allocs", 0)
+                if triggered > 0:
+                    message += f"；同时触发了{triggered}条跨模块联动记录"
+            return entry, message

@@ -23,6 +23,9 @@ def on_disaster_event_confirmed(event_id: int) -> dict[str, Any]:
 
     1. 创建关联的队伍调度单
     2. 创建关联的物资调配单
+
+    两张配对记录在同一个事务里写入：读取影响链的其他窗口只会看到
+    “两张都还没有”或“两张都已写入”，不会看到只写了一半的关联。
     """
     event = store.find("disaster_event", event_id)
     if event is None:
@@ -30,43 +33,44 @@ def on_disaster_event_confirmed(event_id: int) -> dict[str, Any]:
 
     results: dict[str, Any] = {"triggered_deploys": 0, "triggered_allocs": 0}
 
-    # Step 1: 创建队伍调度单（关联灾害事件）
-    deploy_id = _next_id("team_deploy")
-    deploy = {
-        "id": deploy_id,
-        "disaster_event_id": event_id,
-        "队伍名称": f"应急响应队-{event.get('灾害名称', '')}",
-        "出动人数": 30,
-        "装备清单": "标准应急救援装备",
-        "出动时间": event.get("发生时间", ""),
-        "目标区域": event.get("发生地点", ""),
-        "负责人": "自动调度",
-        "调度状态": "草稿",
-        "status": "草稿",
-        "pending": True,
-        "abnormal": False,
-    }
-    store.rows("team_deploy").append(deploy)
-    results["triggered_deploys"] = 1
+    with store.transaction():
+        # Step 1: 创建队伍调度单（关联灾害事件）
+        deploy_id = _next_id("team_deploy")
+        deploy = {
+            "id": deploy_id,
+            "disaster_event_id": event_id,
+            "队伍名称": f"应急响应队-{event.get('灾害名称', '')}",
+            "出动人数": 30,
+            "装备清单": "标准应急救援装备",
+            "出动时间": event.get("发生时间", ""),
+            "目标区域": event.get("发生地点", ""),
+            "负责人": "自动调度",
+            "调度状态": "草稿",
+            "status": "草稿",
+            "pending": True,
+            "abnormal": False,
+        }
+        store.rows("team_deploy").append(deploy)
+        results["triggered_deploys"] = 1
 
-    # Step 2: 创建物资调配单（关联灾害事件）
-    alloc_id = _next_id("material_alloc")
-    alloc = {
-        "id": alloc_id,
-        "disaster_event_id": event_id,
-        "物资名称": "应急物资包",
-        "调配数量": 500,
-        "来源站点": "就近储备站",
-        "目标地点": event.get("发生地点", ""),
-        "调配时间": event.get("发生时间", ""),
-        "接收单位": "应急管理局",
-        "调配状态": "草稿",
-        "status": "草稿",
-        "pending": True,
-        "abnormal": False,
-    }
-    store.rows("material_alloc").append(alloc)
-    results["triggered_allocs"] = 1
+        # Step 2: 创建物资调配单（关联灾害事件）
+        alloc_id = _next_id("material_alloc")
+        alloc = {
+            "id": alloc_id,
+            "disaster_event_id": event_id,
+            "物资名称": "应急物资包",
+            "调配数量": 500,
+            "来源站点": "就近储备站",
+            "目标地点": event.get("发生地点", ""),
+            "调配时间": event.get("发生时间", ""),
+            "接收单位": "应急管理局",
+            "调配状态": "草稿",
+            "status": "草稿",
+            "pending": True,
+            "abnormal": False,
+        }
+        store.rows("material_alloc").append(alloc)
+        results["triggered_allocs"] = 1
 
     return results
 
@@ -162,58 +166,7 @@ def get_event_impact(event_id: int) -> dict[str, Any]:
 
     返回所有关联模块的数据摘要：队伍调度、物资调配、搜救跟踪、
     损失评估、恢复重建等。
+    具体规则（模块顺序、计数口径、关联依据）统一由 app.relations 提供，
+    与“按记录找关联”共用同一份实现。
     """
-    event = store.find("disaster_event", event_id)
-    if event is None:
-        return {"error": "灾害事件不存在"}
-
-    modules = [
-        ("team_deploy", "队伍调度", "队伍名称"),
-        ("material_alloc", "物资调配", "物资名称"),
-        ("search_rescue", "搜救跟踪", "搜救区域"),
-        ("first_aid", "医疗救治", "伤者姓名"),
-        ("comm_tower", "通信保障", "站点位置"),
-        ("affiliate", "灾民安置", "安置点名称"),
-        ("damage", "损失评估", "评估区域"),
-        ("restore", "恢复重建", "重建区域"),
-        ("volunteer", "志愿者调配", "姓名"),
-        ("warning", "预警发布", "预警类型"),
-        ("patrol", "区域巡逻", "巡逻区域"),
-        ("donation", "社会捐赠", "捐赠方"),
-        ("shelter", "避难场所", "场所名称"),
-        ("transport", "交通调度", "车辆编号"),
-        ("aftermath", "善后工作", "涉及家庭"),
-        ("training", "演练管理", "演练主题"),
-        ("tech_support", "技术支撑", "技术类型"),
-        ("liaison", "对外联络", "联络对象"),
-    ]
-
-    result: dict[str, Any] = {
-        "灾害事件": event.get("灾害名称"),
-        "事件状态": event.get("status"),
-        "发生地点": event.get("发生地点"),
-        "影响范围": event.get("影响范围"),
-        "关联模块": [],
-    }
-
-    for module_key, module_name, label_field in modules:
-        related = []
-        for row in store.rows(module_key):
-            if row.get("disaster_event_id") == event_id:
-                related.append({
-                    "id": row.get("id"),
-                    "模块": module_name,
-                    "标识": row.get(label_field),
-                    "状态": row.get("status"),
-                    "待处理": row.get("pending"),
-                    "异常": row.get("abnormal"),
-                })
-        if related:
-            result["关联模块"].append({
-                "module": module_name,
-                "count": len(related),
-                "entries": related,
-            })
-
-    result["总关联记录数"] = sum(m["count"] for m in result["关联模块"])
-    return result
+    return store.event_impact(event_id)

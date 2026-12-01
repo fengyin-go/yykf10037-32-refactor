@@ -37,6 +37,11 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <p v-if="focusedId" class="focus-note" data-testid="focus-note">
+      已从关联依据定位到记录 #{{ focusedId }}
+      <button class="link" type="button" @click="clearFocus">取消定位</button>
+    </p>
+
     <table class="data-table">
       <thead>
         <tr>
@@ -46,7 +51,13 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
+        <tr
+          v-for="row in rows"
+          :key="String(row.id)"
+          :data-testid="`row-${row.id}`"
+          :data-status="String(row.status)"
+          :class="{ 'row-focused': focusedId === Number(row.id) }"
+        >
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
@@ -60,6 +71,13 @@
             >
               {{ action }}
             </button>
+            <RouterLink
+              :to="`/relations/${meta.key}/${row.id}`"
+              class="link"
+              :data-testid="`relations-${row.id}`"
+            >
+              关联依据
+            </RouterLink>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -95,6 +113,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import {
   createEntry,
@@ -106,6 +125,8 @@ import {
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const route = useRoute()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -115,6 +136,18 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 从关联依据跳回列表时带 ?focus=<id>，定位到原记录（只定位，不隐藏其他记录）。
+const focusedId = computed(() => {
+  const value = Number(route.query.focus)
+  return Number.isFinite(value) && value > 0 ? value : null
+})
+
+function clearFocus() {
+  if (focusedId.value === null) return
+  const query = { ...route.query }
+  delete query.focus
+  void router.replace({ path: route.path, query })
+}
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -189,3 +222,18 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.focus-note {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  font-size: 12px;
+}
+tr.row-focused td {
+  background: #fff7ed;
+  box-shadow: inset 0 0 0 1px #fdba74;
+}
+</style>

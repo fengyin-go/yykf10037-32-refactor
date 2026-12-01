@@ -45,11 +45,30 @@
           <span>{{ ei.location }}</span>
         </div>
         <div class="cross-module-chain">
-          <span v-for="(mod, idx) in ei.modules" :key="mod.module">
-            <span class="chain-node">{{ mod.module }}（{{ mod.count }}）</span>
+          <span v-for="(mod, idx) in ei.modules" :key="mod.module_key">
+            <button
+              class="chain-node"
+              type="button"
+              :data-testid="`chain-node-${ei.id}-${mod.module_key}`"
+              :title="`查看${mod.module}的关联记录`"
+              @click="toggleChainNode(ei, mod)"
+            >
+              {{ mod.module }}（{{ mod.count }}）
+            </button>
             <span v-if="idx < ei.modules.length - 1" class="chain-arrow">→</span>
           </span>
         </div>
+        <ul v-if="activeChainEntries(ei)" class="chain-entries" data-testid="chain-entries">
+          <li v-for="entry in activeChainEntries(ei)" :key="entry.id">
+            <RouterLink :to="`/relations/${entry.模块键}/${entry.id}`" :data-testid="`chain-entry-${entry.模块键}-${entry.id}`">
+              {{ entry.标识 ?? '—' }}（#{{ entry.id }}）
+            </RouterLink>
+            <span class="entry-status">{{ entry.状态 }}</span>
+          </li>
+        </ul>
+        <p v-if="activeChainEntries(ei) && !activeChainEntries(ei)!.length" class="hint">
+          该模块关联记录已不在本轮读取版本中。
+        </p>
       </div>
     </section>
 
@@ -90,14 +109,41 @@ for (const [key, meta] of MODULE_BY_KEY) {
   moduleNames.set(key, meta.name)
 }
 
+type ChainEntry = { id: number; 模块键: string; 标识: string; 状态: string }
+
 // 活跃事件影响链
 const eventImpacts = ref<Array<{
   id: number
   name: string
   status: string
   location: string
-  modules: Array<{ module: string; count: number }>
+  version: number
+  modules: Array<{ module: string; module_key: string; count: number }>
+  entriesByModule: Map<string, ChainEntry[]>
 }>>([])
+
+// 当前展开的“事件 → 模块”，用来从影响链直接进入原记录。
+const expanded = ref<{ eventId: number; moduleKey: string } | null>(null)
+
+function toggleChainNode(
+  event: { id: number },
+  node: { module_key: string },
+) {
+  if (
+    expanded.value &&
+    expanded.value.eventId === event.id &&
+    expanded.value.moduleKey === node.module_key
+  ) {
+    expanded.value = null
+    return
+  }
+  expanded.value = { eventId: event.id, moduleKey: node.module_key }
+}
+
+function activeChainEntries(event: { id: number; entriesByModule: Map<string, ChainEntry[]> }) {
+  if (!expanded.value || expanded.value.eventId !== event.id) return null
+  return event.entriesByModule.get(expanded.value.moduleKey) ?? []
+}
 
 onMounted(async () => {
   try {
@@ -119,15 +165,22 @@ onMounted(async () => {
           const impactResp = await fetch(`/api/cross-module/event-impact/${event.id}`)
           if (impactResp.ok) {
             const impact = await impactResp.json()
+            const entriesByModule = new Map<string, Array<{ id: number; 模块键: string; 标识: string; 状态: string }>>()
+            for (const mod of impact['关联模块']) {
+              entriesByModule.set(mod.module_key, mod.entries)
+            }
             eventImpacts.value.push({
               id: event.id,
               name: impact['灾害事件'],
               status: impact['事件状态'],
               location: impact['发生地点'],
-              modules: impact['关联模块'].map((m: { module: string; count: number }) => ({
+              version: impact['读取版本'],
+              modules: impact['关联模块'].map((m: { module: string; module_key: string; count: number }) => ({
                 module: m.module,
+                module_key: m.module_key,
                 count: m.count,
               })),
+              entriesByModule,
             })
           }
         } catch { /* 单个事件影响查询失败不影响整体 */ }
@@ -193,6 +246,36 @@ onMounted(async () => {
   color: white;
   padding: 2px 8px;
   border-radius: 4px;
+  font-size: 12px;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+.chain-entries {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px dashed var(--border-color, #e0e0e0);
+  font-size: 12px;
+}
+.chain-entries li {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.chain-entries a {
+  color: var(--primary-color, #2563eb);
+  text-decoration: none;
+}
+.chain-entries a:hover {
+  text-decoration: underline;
+}
+.entry-status {
+  color: var(--text-secondary, #666);
+}
+.hint {
+  margin: 8px 0 0;
+  color: var(--text-secondary, #666);
   font-size: 12px;
 }
 .chain-arrow {

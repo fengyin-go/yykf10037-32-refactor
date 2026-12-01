@@ -78,3 +78,23 @@ npm run dev
   `frontend/src/domain/<模块>.ts`，用于承载业务逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 跨模块关联
+
+- `backend/app/relations.py` 是关联查询的唯一实现：影响链的模块顺序、
+  引用字段清单、计数口径都在这里，`store` 和 `services/orchestrator.py`
+  复用同一份，不再各写一套。
+- 影响链：`GET /api/cross-module/event-impact/{event_id}`
+- 按记录找关联（上/下行 + 关联依据）：`GET /api/cross-module/record-associations/{module}/{id}`
+- 核对关联依据：`POST /api/cross-module/record-associations/{module}/{id}/basis-check`
+- 凭关联依据办理：`POST /api/{module}/{id}/actions-by-basis`，
+  先核依据仍指向所选记录引用的对象，再进入原有 `run_action`。
+- 每条关联都带 `关联依据` 与 `原记录`（模块键 + 记录编号），
+  两次读取版本不同也能回到原位置；无引用的手工记录两个方向都为空，可独立使用。
+- 一次动作（含确认响应自动创建队伍调度 + 物资调配）在 `store.transaction()`
+  内完成，关联查询读取 `store.snapshot()` 的一致版本：影响链只会呈现
+  配对完整的版本，响应里的 `读取版本` 标明这次读取的版本号。
+
+前端入口：运营概览的影响链可展开模块明细；各模块列表每行有“关联依据”
+链接，进入 `/relations/:moduleKey/:entryId` 查看依据、选择依据并办理，
+办理后回到原模块列表会定位到 `?focus=<id>` 那条记录。

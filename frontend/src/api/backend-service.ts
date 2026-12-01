@@ -1,8 +1,18 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  AssociationResult,
+  BasisCheckResult,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  RelationBasis,
+} from '@/data/types'
 
 export { moduleMeta }
+
+export type { RelationBasis }
 
 export async function listEntries(
   key: string,
@@ -33,6 +43,20 @@ export async function runAction(
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
     body: JSON.stringify({ action }),
+  })
+  return await response.json()
+}
+
+/** 凭关联依据办理所选记录；依据无效时后端不办动作，只回原位置。 */
+export async function runActionByBasis(
+  key: string,
+  id: number,
+  action: string,
+  basis: RelationBasis,
+): Promise<ActionResult> {
+  const response = await request(`/api/${key}/${id}/actions-by-basis`, {
+    method: 'POST',
+    body: JSON.stringify({ action, basis }),
   })
   return await response.json()
 }
@@ -85,6 +109,30 @@ export interface EventImpactResult {
 export async function getEventImpact(eventId: number): Promise<EventImpactResult> {
   const response = await request(`/api/cross-module/event-impact/${eventId}`)
   if (!response.ok) throw new Error('灾害影响链查询失败')
+  return await response.json()
+}
+
+/** 按记录找关联：上下行两个方向 + 每条关联的关联依据。 */
+export async function getRecordAssociations(
+  moduleKey: string,
+  id: number,
+): Promise<AssociationResult> {
+  const response = await request(`/api/cross-module/record-associations/${moduleKey}/${id}`)
+  if (!response.ok) throw new Error('记录关联查询失败')
+  return await response.json()
+}
+
+/** 核对关联依据是否仍指向当前记录引用的对象。 */
+export async function checkBasis(
+  moduleKey: string,
+  id: number,
+  basis: RelationBasis,
+): Promise<BasisCheckResult> {
+  const response = await request(
+    `/api/cross-module/record-associations/${moduleKey}/${id}/basis-check`,
+    { method: 'POST', body: JSON.stringify({ basis }) },
+  )
+  if (!response.ok) throw new Error('关联依据核对失败')
   return await response.json()
 }
 
